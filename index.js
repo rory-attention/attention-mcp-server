@@ -30,17 +30,49 @@ function toArray(val) {
   return Array.isArray(val) ? val : [val];
 }
 
-// Fields that are ALWAYS stripped (user never needs these)
-const ALWAYS_STRIP = ["talktracks", "boards", "extractedIntelligence", "confirmedExtractedIntelligence"];
+// Fields that are ALWAYS stripped (user never needs these in any mode)
+const ALWAYS_STRIP = [
+  "talktracks",                      // internal coaching prompts
+  "boards",                          // internal battlecard activations
+  "extractedIntelligence",           // redundant — Claude processes raw transcript
+  "confirmedExtractedIntelligence",  // redundant
+  "deprecatedLabelCategories",       // legacy data
+  "labelTagsToFilterIfNA",           // internal filtering config
+];
+
+// Additional fields stripped in standard mode (useful context but not essential)
+const STANDARD_STRIP = [
+  "bots",                             // bot agent status, rarely needed
+  "zoomMetadata",                      // zoom-specific caller/callee numbers
+  "importMetadata",                    // import source details
+  "importStatus",                      // import processing state
+];
+
+// Additional fields stripped in lightweight mode (metadata-only, ~5KB target)
+const LIGHTWEIGHT_STRIP = [
+  "user",                              // full nested user object — userUUID suffices
+  "team",                              // full nested team object — teamUUID suffices
+  "linkedCrmRecords",                  // CRM record IDs
+  "externalAccounts",                  // external account IDs
+  "externalContacts",                  // external contact IDs
+  "externalIntelligenceOpportunityID", // redundant with externalOpportunity
+  "emailTemplateID",                   // email template reference
+  "liveStreamStartedAt",              // streaming timestamps
+  "liveStreamEndedAt",
+  "videoUID",                          // video file ID
+  "mediaStorageStatus",                // storage processing state
+];
 
 // Determine which fields to strip from conversation attributes based on mode
 function getFieldsToStrip(mode, includeScorecards) {
   const fields = [...ALWAYS_STRIP];
   if (mode === "lightweight") {
-    fields.push("transcript", "scorecardResults");
+    fields.push("transcript", "scorecardResults", ...STANDARD_STRIP, ...LIGHTWEIGHT_STRIP);
   } else if (mode === "standard") {
+    fields.push(...STANDARD_STRIP);
     if (!includeScorecards) fields.push("scorecardResults");
   }
+  // full mode: only ALWAYS_STRIP
   return fields;
 }
 
@@ -194,29 +226,24 @@ function withErrorHandling(handler) {
  * we implement a 3-mode system:
  * 
  * LIGHTWEIGHT (default for list_conversations):
- *   - Strips: transcript, scorecardResults, + always-strip fields
- *   - Size: ~5-10KB per conversation
+ *   - Strips: transcript, scorecardResults, nested user/team objects, CRM IDs,
+ *     bots, zoomMetadata, import data, streaming timestamps, + always-strip
+ *   - Keeps: title, dates, participants, attendees, userUUID, teamUUID,
+ *     externalOpportunity, labels, mediaDuration, video/transcript status
+ *   - Size: ~2-5KB per conversation
  *   - Use for: Searching, filtering, finding specific calls
- *   - Example: "Find my call with Rich at Qualified"
- * 
+ *
  * STANDARD (default for get_conversation):
- *   - Strips: scorecardResults (unless requested), + always-strip fields
- *   - Keeps: transcript
- *   - Size: ~150-200KB per conversation
+ *   - Strips: bots, zoomMetadata, import data, + always-strip
+ *   - Keeps: transcript, full user/team objects, CRM data, participants
+ *   - Size: ~100-150KB per conversation
  *   - Use for: Analyzing specific calls once found
- *   - Example: "What did we discuss about pricing?"
- * 
+ *
  * FULL:
- *   - Strips: Only always-strip fields (talktracks, boards, extractedIntelligence)
- *   - Keeps: transcript, scorecardResults
+ *   - Strips: Only always-strip fields
+ *   - Keeps: Everything including scorecardResults, bots, zoomMetadata
  *   - Size: ~300-400KB per conversation
  *   - Use for: When user explicitly asks about scorecards or needs everything
- * 
- * ALWAYS STRIPPED (user never needs these):
- *   - talktracks: Internal coaching prompts
- *   - boards: Internal battlecard activations
- *   - extractedIntelligence: Redundant (Claude processes raw transcript)
- *   - confirmedExtractedIntelligence: Redundant
  * 
  * BEST PRACTICES FOR CLAUDE:
  *   1. Searching/filtering → use default (lightweight)
@@ -260,9 +287,9 @@ server.tool(
 
     // Safety check: warn about large queries with heavy modes (visible to Claude)
     if (mode === "full" && size > 5) {
-      warnings.push(`WARNING: Requesting ${size} conversations in 'full' mode (~${size * 400}KB). Consider mode='standard' or smaller size.`);
+      warnings.push(`WARNING: Requesting ${size} conversations in 'full' mode (~${size * 350}KB). Consider mode='standard' or smaller size.`);
     } else if (mode === "standard" && size > 10) {
-      warnings.push(`WARNING: Requesting ${size} conversations in 'standard' mode (~${size * 150}KB). Consider mode='lightweight' or smaller size.`);
+      warnings.push(`WARNING: Requesting ${size} conversations in 'standard' mode (~${size * 120}KB). Consider mode='lightweight' or smaller size.`);
     }
 
     const params = {};
