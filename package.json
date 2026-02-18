@@ -1,0 +1,33 @@
+{
+  "name": "attention-mcp-server",
+  "version": "1.1.0",
+  "description": "Read-only MCP server for Attention — connect Claude to your conversation intelligence data",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "attention-mcp-server": "index.js"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "keywords": [
+    "mcp",
+    "attention",
+    "claude",
+    "conversation-intelligence",
+    "ai",
+    "sales",
+    "transcripts"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rory-attention/attention-mcp-server.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "latest"
+  }
+}

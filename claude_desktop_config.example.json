@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "attention": {
+      "command": "node",
+      "args": ["/full/path/to/attention-mcp-server/index.js"],
+      "env": {
+        "ATTENTION_API_KEY": "your_api_key_here"
+      }
+    }
+  }
+}
