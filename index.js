@@ -30,58 +30,56 @@ function toArray(val) {
   return Array.isArray(val) ? val : [val];
 }
 
-// Fields that are ALWAYS stripped (user never needs these in any mode)
-const ALWAYS_STRIP = [
-  "talktracks",                      // internal coaching prompts
-  "boards",                          // internal battlecard activations
-  "extractedIntelligence",           // redundant — Claude processes raw transcript
-  "confirmedExtractedIntelligence",  // redundant
-  "deprecatedLabelCategories",       // legacy data
-  "labelTagsToFilterIfNA",           // internal filtering config
-];
+// Compact mode: allowlist of fields to KEEP (everything else is dropped)
+const COMPACT_ALLOWLIST = new Set([
+  "uuid",
+  "title",
+  "createdAt",
+  "finishedAt",
+  "mediaDuration",
+  "isInternal",
+  "userUUID",
+  "teamUUID",
+  "dealUUID",
+  "attendees",
+  "labels",
+  "externalOpportunity",
+  "videoStatus",
+  "transcript",
+]);
 
-// Additional fields stripped in standard mode (useful context but not essential)
-const STANDARD_STRIP = [
-  "bots",                             // bot agent status, rarely needed
-  "zoomMetadata",                      // zoom-specific caller/callee numbers
-  "importMetadata",                    // import source details
-  "importStatus",                      // import processing state
-];
+// Full mode: blocklist of fields to STRIP (everything else is kept)
+const FULL_MODE_STRIP = new Set([
+  "talktracks",
+  "boards",
+  "extractedIntelligence",
+  "confirmedExtractedIntelligence",
+  "deprecatedLabelCategories",
+  "labelTagsToFilterIfNA",
+]);
 
-// Additional fields stripped in lightweight mode (metadata-only, ~5KB target)
-const LIGHTWEIGHT_STRIP = [
-  "user",                              // full nested user object — userUUID suffices
-  "team",                              // full nested team object — teamUUID suffices
-  "linkedCrmRecords",                  // CRM record IDs
-  "externalAccounts",                  // external account IDs
-  "externalContacts",                  // external contact IDs
-  "externalIntelligenceOpportunityID", // redundant with externalOpportunity
-  "emailTemplateID",                   // email template reference
-  "liveStreamStartedAt",              // streaming timestamps
-  "liveStreamEndedAt",
-  "videoUID",                          // video file ID
-  "mediaStorageStatus",                // storage processing state
-];
-
-// Determine which fields to strip from conversation attributes based on mode
-function getFieldsToStrip(mode, includeScorecards) {
-  const fields = [...ALWAYS_STRIP];
-  if (mode === "lightweight") {
-    fields.push("transcript", "scorecardResults", ...STANDARD_STRIP, ...LIGHTWEIGHT_STRIP);
-  } else if (mode === "standard") {
-    fields.push(...STANDARD_STRIP);
-    if (!includeScorecards) fields.push("scorecardResults");
-  }
-  // full mode: only ALWAYS_STRIP
-  return fields;
-}
-
-// Strip fields from a single conversation object
-function stripConversationFields(conv, fieldsToStrip) {
+// Filter conversation attributes based on mode
+function filterConversationFields(conv, mode, includeScorecards) {
   const { attributes, ...rest } = conv;
   if (!attributes) return conv;
-  const filtered = { ...attributes };
-  for (const field of fieldsToStrip) delete filtered[field];
+
+  let filtered;
+  if (mode === "compact") {
+    // Allowlist: only keep explicitly listed fields
+    filtered = {};
+    for (const key of COMPACT_ALLOWLIST) {
+      if (key in attributes) filtered[key] = attributes[key];
+    }
+    // Add scorecardResults only if explicitly requested
+    if (includeScorecards && "scorecardResults" in attributes) {
+      filtered.scorecardResults = attributes.scorecardResults;
+    }
+  } else {
+    // Full mode: keep everything except blocklisted fields
+    filtered = { ...attributes };
+    for (const field of FULL_MODE_STRIP) delete filtered[field];
+  }
+
   return { ...rest, attributes: filtered };
 }
 
@@ -217,44 +215,29 @@ function withErrorHandling(handler) {
 
 /**
  * PERFORMANCE & MODE STRATEGY:
- * 
- * The Attention API returns very large responses (300-700KB per conversation)
- * because it includes full transcripts by default. Even with detailedTranscript=false,
- * a regular transcript is ~100-200KB for a 30-minute call.
- * 
- * To prevent Claude from crashing mid-response when processing large result sets,
- * we implement a 3-mode system:
- * 
- * LIGHTWEIGHT (default for list_conversations):
- *   - Strips: transcript, scorecardResults, nested user/team objects, CRM IDs,
- *     bots, zoomMetadata, import data, streaming timestamps, + always-strip
- *   - Keeps: title, dates, participants, attendees, userUUID, teamUUID,
- *     externalOpportunity, labels, mediaDuration, video/transcript status
- *   - Size: ~2-5KB per conversation
- *   - Use for: Searching, filtering, finding specific calls
  *
- * STANDARD (default for get_conversation):
- *   - Strips: bots, zoomMetadata, import data, + always-strip
- *   - Keeps: transcript, full user/team objects, CRM data, participants
- *   - Size: ~100-150KB per conversation
- *   - Use for: Analyzing specific calls once found
+ * The Attention API returns very large responses (300-700KB per conversation).
+ * We use a 2-mode allowlist/blocklist system to control response size.
  *
- * FULL:
- *   - Strips: Only always-strip fields
- *   - Keeps: Everything including scorecardResults, bots, zoomMetadata
- *   - Size: ~300-400KB per conversation
- *   - Use for: When user explicitly asks about scorecards or needs everything
- * 
- * BEST PRACTICES FOR CLAUDE:
- *   1. Searching/filtering → use default (lightweight)
- *   2. Found the call, need details → use mode=standard
- *   3. User asks about scorecards → add includeScorecards=true
- *   4. NEVER use mode=full unless user explicitly needs scorecards
+ * COMPACT (default for all conversation tools):
+ *   - Uses an ALLOWLIST — only explicitly listed fields are kept
+ *   - Keeps: uuid, title, createdAt, finishedAt, mediaDuration, isInternal,
+ *     userUUID, teamUUID, dealUUID, attendees, labels, externalOpportunity,
+ *     videoStatus, transcript
+ *   - New API fields are automatically excluded (safe by default)
+ *   - Add includeScorecards=true to also get scorecardResults
+ *
+ * FULL (explicit request only):
+ *   - Uses a BLOCKLIST — keeps everything except internal coaching data
+ *   - Strips: talktracks, boards, extractedIntelligence,
+ *     confirmedExtractedIntelligence, deprecatedLabelCategories,
+ *     labelTagsToFilterIfNA
+ *   - Use when user needs bots, zoomMetadata, full user/team objects, etc.
  */
 
 const server = new McpServer({
   name: "attention-read-only",
-  version: "1.1.0",
+  version: "1.2.0",
   description:
     "Read-only access to Attention conversation intelligence data: transcripts, scorecards, deals, teams, emails, and AI-powered conversation analysis.",
 });
@@ -263,7 +246,7 @@ const server = new McpServer({
 
 server.tool(
   "list_conversations",
-  "List conversations with filtering by date, owner, participants, team, opportunity. Returns conversation metadata and optionally transcripts/scorecards based on mode.",
+  "List conversations with filtering by date, owner, participants, team, opportunity. Returns essential metadata + transcript by default (compact mode).",
   {
     fromDateTime: z.string().optional().describe("Start date (ISO 8601), e.g. 2025-01-01T00:00:00Z"),
     toDateTime: z.string().optional().describe("End date (ISO 8601)"),
@@ -276,20 +259,17 @@ server.tool(
     teamId: zStringOrArray.optional().describe("Filter by Attention team IDs"),
     hideInternal: z.boolean().optional().describe("Exclude internal meetings"),
     hideNonAnalyzed: z.boolean().optional().describe("Exclude unanalyzed conversations"),
-    detailedTranscript: z.boolean().optional().describe("Include detailed timestamped transcript (only works with mode=full)"),
-    mode: z.enum(["lightweight", "standard", "full"]).optional().describe("Response mode: 'lightweight' (metadata only, ~5KB/conv - DEFAULT), 'standard' (metadata + transcript, ~150KB/conv), 'full' (everything including scorecards). Use lightweight for searches, standard when you need transcript content."),
-    includeScorecards: z.boolean().optional().describe("Include scorecard results (ignored in lightweight mode). Use when user explicitly asks about scorecards."),
+    detailedTranscript: z.boolean().optional().describe("Include detailed timestamped transcript instead of regular transcript"),
+    mode: z.enum(["compact", "full"]).optional().describe("'compact' (DEFAULT): essential fields + transcript only. 'full': all fields except internal coaching data."),
+    includeScorecards: z.boolean().optional().describe("Include scorecard results in compact mode. Use when user explicitly asks about scorecards."),
   },
   withErrorHandling(async (args) => {
     const size = args.size || 20;
-    const mode = args.mode || "lightweight";
+    const mode = args.mode || "compact";
     const warnings = [];
 
-    // Safety check: warn about large queries with heavy modes (visible to Claude)
     if (mode === "full" && size > 5) {
-      warnings.push(`WARNING: Requesting ${size} conversations in 'full' mode (~${size * 350}KB). Consider mode='standard' or smaller size.`);
-    } else if (mode === "standard" && size > 10) {
-      warnings.push(`WARNING: Requesting ${size} conversations in 'standard' mode (~${size * 120}KB). Consider mode='lightweight' or smaller size.`);
+      warnings.push(`WARNING: Requesting ${size} conversations in 'full' mode (~${size * 350}KB). Consider mode='compact' or smaller size.`);
     }
 
     const params = {};
@@ -308,13 +288,10 @@ server.tool(
 
     const data = await attentionFetch("GET", "/conversations", { params });
 
-    // Apply mode-based field stripping
-    const fieldsToStrip = getFieldsToStrip(mode, args.includeScorecards);
     if (data.data) {
-      data.data = data.data.map(conv => stripConversationFields(conv, fieldsToStrip));
+      data.data = data.data.map(conv => filterConversationFields(conv, mode, args.includeScorecards));
     }
 
-    // Build response with pagination summary at the top
     const parts = [];
     if (warnings.length) parts.push(warnings.join("\n"));
     if (data.meta) {
@@ -329,25 +306,22 @@ server.tool(
 
 server.tool(
   "get_conversation",
-  "Get a single conversation by ID. Returns transcript and metadata by default, excludes scorecards unless requested.",
+  "Get a single conversation by ID. Returns essential metadata + transcript by default (compact mode).",
   {
     conversationId: z.string().uuid("Must be a valid UUID").describe("Conversation UUID"),
     detailedTranscript: z.boolean().optional().describe("Include detailed timestamped transcript instead of regular transcript"),
-    mode: z.enum(["lightweight", "standard", "full"]).optional().describe("Response mode: 'lightweight' (metadata only), 'standard' (metadata + transcript - DEFAULT), 'full' (everything including scorecards)"),
-    includeScorecards: z.boolean().optional().describe("Include scorecard results. Use when user explicitly asks about scorecards."),
+    mode: z.enum(["compact", "full"]).optional().describe("'compact' (DEFAULT): essential fields + transcript only. 'full': all fields except internal coaching data."),
+    includeScorecards: z.boolean().optional().describe("Include scorecard results in compact mode. Use when user explicitly asks about scorecards."),
   },
   withErrorHandling(async (args) => {
     const params = {};
     if (args.detailedTranscript !== undefined) params.detailedTranscript = args.detailedTranscript;
     const data = await attentionFetch("GET", `/conversations/${args.conversationId}`, { params });
 
-    const mode = args.mode || "standard";
-    const fieldsToStrip = getFieldsToStrip(mode, args.includeScorecards);
-    if (data.attributes) {
-      for (const field of fieldsToStrip) delete data.attributes[field];
-    }
+    const mode = args.mode || "compact";
+    const filtered = filterConversationFields(data, mode, args.includeScorecards);
 
-    return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+    return { content: [{ type: "text", text: JSON.stringify(filtered, null, 2) }] };
   })
 );
 

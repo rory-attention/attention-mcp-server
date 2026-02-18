@@ -86,13 +86,16 @@ Close and reopen Claude Desktop. You should see "attention" in the MCP tools lis
 
 ## Response Modes
 
-Attention API responses can be very large (~300-700KB per conversation). The server automatically filters responses to prevent context window issues:
+Attention API responses can be very large (~300-700KB per conversation). The server uses an allowlist to keep responses lean:
 
-| Mode | Size/Conv | Includes | Default For |
-|------|-----------|----------|-------------|
-| `lightweight` | ~5-10KB | Metadata only | `list_conversations` |
-| `standard` | ~150KB | Metadata + transcript | `get_conversation` |
-| `full` | ~300-400KB | Everything including scorecards | Explicit request only |
+| Mode | Approach | Includes | Default |
+|------|----------|----------|---------|
+| `compact` | Allowlist | Essential metadata + transcript (new API fields auto-excluded) | Yes |
+| `full` | Blocklist | Everything except internal coaching data | No |
+
+**Compact mode keeps:** `uuid`, `title`, `createdAt`, `finishedAt`, `mediaDuration`, `isInternal`, `userUUID`, `teamUUID`, `dealUUID`, `attendees`, `labels`, `externalOpportunity`, `videoStatus`, `transcript`
+
+Use `includeScorecards: true` to add scorecard results in compact mode.
 
 ## Example Prompts
 

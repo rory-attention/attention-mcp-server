@@ -1,6 +1,6 @@
 {
   "name": "attention-mcp-server",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Read-only MCP server for Attention — connect Claude to your conversation intelligence data",
   "type": "module",
   "main": "index.js",
